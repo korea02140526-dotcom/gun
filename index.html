@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>모바일 풍선 팡팡 - 메뉴 기능 추가</title>
+    <style>
+        /* CSS: 디자인 및 레이아웃 */
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: linear-gradient(to bottom, #87CEEB 0%, #E0F7FA 100%);
+            font-family: 'Arial', sans-serif;
+            touch-action: none;
+            user-select: none;
+        }
+
+        #gameCanvas {
+            display: block;
+        }
+
+        /* 상단 UI (점수 등) */
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 0;
+            width: 100%;
+            display: flex;
+            justify-content: space-around;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        .stats {
+            background: rgba(255, 255, 255, 0.8);
+            padding: 8px 15px;
+            border-radius: 15px;
+            font-size: 1rem;
+            font-weight: bold;
+            color: #333;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+
+        /* 중앙 메뉴 (시작, 일시정지 화면) */
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.5);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+
+        .menu-card {
+            background: white;
+            padding: 30px;
+            border-radius: 20px;
+            text-align: center;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.2);
+        }
+
+        h1 { margin-top: 0; color: #ff4757; }
+
+        button {
+            background-color: #2ecc71;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            border-radius: 10px;
+            cursor: pointer;
+            margin: 10px;
+            width: 200px;
+        }
+
+        button:active { transform: scale(0.95); }
+        button.btn-pause-toggle { background-color: #f1c40f; }
+        button.btn-reset { background-color: #e74c3c; }
+
+        /* 인게임 컨트롤 버튼 (우측 상단) */
+        #controls {
+            position: absolute;
+            top: 70px;
+            right: 20px;
+            display: flex;
+            flex-direction: column;
+            z-index: 5;
+        }
+
+        .small-btn {
+            width: 80px;
+            padding: 10px;
+            font-size: 0.9rem;
+            margin-bottom: 5px;
+        }
+
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div id="start-screen" class="overlay">
+        <div class="menu-card">
+            <h1>풍선 팡팡!</h1>
+            <p>풍선을 터치해서 터뜨리세요</p>
+            <button onclick="startGame()">게임 시작</button>
+        </div>
+    </div>
+
+    <div id="pause-screen" class="overlay hidden">
+        <div class="menu-card">
+            <h1>일시정지됨</h1>
+            <button onclick="resumeGame()">계속하기</button>
+            <button class="btn-reset" onclick="resetGame()">처음부터 다시</button>
+        </div>
+    </div>
+
+    <div id="ui-layer">
+        <div class="stats">점수: <span id="score">0</span></div>
+        <div class="stats">놓친 풍선: <span id="missed">0</span></div>
+    </div>
+
+    <div id="controls" class="hidden">
+        <button class="small-btn btn-pause-toggle" onclick="pauseGame()">일시정지</button>
+        <button class="small-btn btn-reset" onclick="resetGame()">다시하기</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        /** JavaScript: 로직 **/
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('score');
+        const missedDisplay = document.getElementById('missed');
+        
+        // UI 요소들
+        const startScreen = document.getElementById('start-screen');
+        const pauseScreen = document.getElementById('pause-screen');
+        const controls = document.getElementById('controls');
+
+        let score = 0;
+        let missed = 0;
+        let balloons = [];
+        let particles = [];
+        let isPaused = false;
+        let isStarted = false;
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 파티클 클래스
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x; this.y = y; this.color = color;
+                this.radius = Math.random() * 3 + 1;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.alpha = 1;
+            }
+            draw() {
+                ctx.save(); ctx.globalAlpha = this.alpha;
+                ctx.beginPath(); ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color; ctx.fill(); ctx.restore();
+            }
+            update() { this.x += this.vx; this.y += this.vy; this.alpha -= 0.02; }
+        }
+
+        // 풍선 클래스
+        class Balloon {
+            constructor() {
+                this.radius = Math.random() * 25 + 35;
+                this.x = Math.random() * (canvas.width - this.radius * 2) + this.radius;
+                this.y = canvas.height + this.radius * 2;
+                this.speed = Math.random() * 2 + 1.5;
+                this.color = `hsl(${Math.random() * 360}, 70%, 60%)`;
+                this.angle = 0;
+            }
+            draw() {
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y + this.radius);
+                ctx.lineTo(this.x, this.y + this.radius + 30);
+                ctx.strokeStyle = '#666'; ctx.stroke();
+                ctx.beginPath();
+                ctx.ellipse(this.x, this.y, this.radius * 0.85, this.radius, 0, 0, Math.PI * 2);
+                ctx.fillStyle = this.color; ctx.fill();
+            }
+            update() {
+                this.y -= this.speed;
+                this.x += Math.sin(this.angle) * 0.5;
+                this.angle += 0.05;
+            }
+        }
+
+        // 게임 상태 제어 함수들
+        function startGame() {
+            isStarted = true;
+            isPaused = false;
+            startScreen.classList.add('hidden');
+            controls.classList.remove('hidden');
+        }
+
+        function pauseGame() {
+            if (!isStarted) return;
+            isPaused = true;
+            pauseScreen.classList.remove('hidden');
+        }
+
+        function resumeGame() {
+            isPaused = false;
+            pauseScreen.classList.add('hidden');
+        }
+
+        function resetGame() {
+            score = 0;
+            missed = 0;
+            balloons = [];
+            particles = [];
+            scoreDisplay.innerText = score;
+            missedDisplay.innerText = missed;
+            resumeGame();
+            if (!isStarted) startGame();
+        }
+
+        // 입력 처리
+        function handleAction(e) {
+            if (isPaused || !isStarted) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            const mouseX = clientX - rect.left;
+            const mouseY = clientY - rect.top;
+
+            for (let i = balloons.length - 1; i >= 0; i--) {
+                const b = balloons[i];
+                const dx = mouseX - b.x;
+                const dy = mouseY - b.y;
+                if (Math.sqrt(dx*dx + dy*dy) < b.radius) {
+                    for (let j = 0; j < 15; j++) particles.push(new Particle(b.x, b.y, b.color));
+                    balloons.splice(i, 1);
+                    score += 10;
+                    scoreDisplay.innerText = score;
+                    break;
+                }
+            }
+        }
+
+        canvas.addEventListener('mousedown', handleAction);
+        canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleAction(e); }, { passive: false });
+
+        // 애니메이션 루프
+        function animate() {
+            if (!isPaused && isStarted) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                if (Math.random() < 0.03) balloons.push(new Balloon());
+
+                for (let i = balloons.length - 1; i >= 0; i--) {
+                    balloons[i].update();
+                    balloons[i].draw();
+                    if (balloons[i].y + balloons[i].radius < 0) {
+                        balloons.splice(i, 1);
+                        missed++;
+                        missedDisplay.innerText = missed;
+                    }
+                }
+
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    particles[i].update();
+                    particles[i].draw();
+                    if (particles[i].alpha <= 0) particles.splice(i, 1);
+                }
+            }
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+    </script>
+</body>
+</html>
